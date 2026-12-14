@@ -75,12 +75,16 @@ def iter_data_uri(uri: str) -> Tuple[str | None, Dict[str, str], Iterator[bytes]
         pending = b""
         while position < len(uri):
             end = min(position + 65536, len(uri))
+            # Keep a percent escape together across chunk boundaries.
+            if end < len(uri):
+                tail = uri.rfind("%", max(position, end - 2), end)
+                if tail >= 0:
+                    end = tail
+            raw_chunk = unquote_to_bytes(uri[position:end])
             if is_base64:
-                # Preserve b64decode's handling of whitespace/non-alphabet bytes,
-                # and carry partial quanta across bounded input chunks.
-                pending += re.sub(
-                    rb"[^A-Za-z0-9+/=]", b"", uri[position:end].encode("ascii")
-                )
+                # RFC 2397 data URIs may percent-encode base64 characters (e.g. %2B,
+                # %2F, %3D) and whitespace (%0A, %20); unquote before filtering.
+                pending += re.sub(rb"[^A-Za-z0-9+/=]", b"", raw_chunk)
                 complete = len(pending) // 4 * 4
                 if complete:
                     block, pending = pending[:complete], pending[complete:]
@@ -88,12 +92,7 @@ def iter_data_uri(uri: str) -> Tuple[str | None, Dict[str, str], Iterator[bytes]
                     if b"=" in block:
                         return
             else:
-                # Keep a percent escape together across chunk boundaries.
-                if end < len(uri):
-                    tail = uri.rfind("%", max(position, end - 2), end)
-                    if tail >= 0:
-                        end = tail
-                yield unquote_to_bytes(uri[position:end])
+                yield raw_chunk
             position = end
         if pending:
             yield base64.b64decode(pending)
